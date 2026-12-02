@@ -1,0 +1,10 @@
+{
+  "name": "PROMA — Personal MCQ",
+  "short_name": "PROMA",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6fb",
+  "theme_color": "#6a3188",
+  "lang": "bn"
+}
