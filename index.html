@@ -32,6 +32,7 @@ button,input,select,textarea{font:inherit}.primary{width:100%;padding:13px;borde
 <button id="nBook" onclick="tab('book')">🔖 Bookmarks</button>
 <button id="nPdf" onclick="tab('pdf')">📄 PDF</button>
 <button id="nStat" onclick="tab('stat')">📊 Stats</button>
+<button id="nBackup" onclick="tab('backup')">💾 Backup</button>
 </nav>
 <main>
 <section id="exam">
@@ -74,10 +75,37 @@ button,input,select,textarea{font:inherit}.primary{width:100%;padding:13px;borde
 </div>
 </section>
 
+<section id="backup" class="hidden">
+<div class="card">
+<h2>💾 Backup & Restore</h2>
+<p class="muted">তোমার Question Bank, Bookmark ও পরীক্ষার ইতিহাস JSON ফাইলে সংরক্ষণ করো। ফাইলটি iPhone-এর Files app-এ রাখলে ভবিষ্যতে PROMA-তে আবার Import করতে পারবে।</p>
+<div class="status">Backup নিলে PDF ফাইল সংরক্ষণ হয় না—শুধু প্রশ্ন ও পড়াশোনার ডেটা সংরক্ষণ হয়।</div>
+<button class="primary" style="margin-top:12px" onclick="exportBackup()">⬇️ Export Backup (JSON)</button>
+<hr style="border:0;border-top:1px solid #e5e7eb;margin:18px 0">
+<label for="backupFile"><b>আগের Backup ফিরিয়ে আনো</b></label>
+<input id="backupFile" type="file" accept=".json,application/json" style="margin-top:8px">
+<button class="secondary" style="width:100%;margin-top:10px" onclick="importBackup()">📥 Import Backup</button>
+<p class="small muted">Import করলে বর্তমান প্রশ্ন মুছে যাবে না। একই প্রশ্ন থাকলে duplicate না করে মিলিয়ে যোগ হবে।</p>
+<div id="backupStatus" class="status" aria-live="polite">এখনো Backup export বা import করা হয়নি।</div>
+</div>
+</section>
+
 <section id="stat" class="hidden"><div class="card"><h2>📊 পরিসংখ্যান</h2><div id="statsContent"></div><button class="secondary" onclick="resetStats()">পরীক্ষার ইতিহাস মুছুন</button></div></section>
 </main>
 
 <script>
+// One-time cache refresh helper: open this page with ?refresh=1 after replacing
+// index.html on the host. It clears the old cache, then reloads the new shell.
+(async function refreshOfflineShellIfRequested(){
+ try{
+  const u=new URL(location.href);
+  if(u.searchParams.get("refresh")==="1"&&"caches" in window){
+   u.searchParams.delete("refresh");
+   await caches.delete("proma-shell-v1");
+   location.replace(u.pathname+u.search+u.hash);
+  }
+ }catch(e){}
+})();
 let pdfjs=null;
 async function loadPdfJs(){
  if(pdfjs)return pdfjs;
@@ -122,7 +150,7 @@ async function updateStorageStatus(){
  try{if(navigator.storage?.persisted){persistent=await navigator.storage.persisted()?" • ব্রাউজার ডেটা ধরে রাখার অনুমতি আছে":" • ব্রাউজারের ডেটা মুছলে হারাতে পারে";}}catch(e){}
  el.textContent=`এই ডিভাইসে সংরক্ষিত: প্রায় ${kb} KB${persistent}। PDF ফাইল নিজে সংরক্ষণ করা হয় না।`;
 }
-function tab(t){["exam","bank","book","pdf","stat"].forEach(x=>$(x).classList.toggle("hidden",x!==t));["Exam","Bank","Book","Pdf","Stat"].forEach(x=>$("n"+x).classList.toggle("active",x.toLowerCase()==t));if(t==="bank")renderBank();if(t==="book")renderBook();if(t==="stat")renderStats()}
+function tab(t){["exam","bank","book","pdf","stat","backup"].forEach(x=>$(x).classList.toggle("hidden",x!==t));["Exam","Bank","Book","Pdf","Stat","Backup"].forEach(x=>$("n"+x).classList.toggle("active",x.toLowerCase()==t));if(t==="bank")renderBank();if(t==="book")renderBook();if(t==="stat")renderStats();if(t==="backup")updateBackupSummary()}
 function renderBank(){let s=($("search").value||"").toLowerCase();$("bankList").innerHTML=Q.filter(x=>(x.q+" "+x.o.join(" ")).toLowerCase().includes(s)).map(card).join("")||'<div class="card">কোনো প্রশ্ন নেই।</div>'}
 function card(x){const saved=imported.some(q=>String(q.id)===String(x.id));return `<div class="card"><button class="bookmark" onclick="toggleBook(${x.id})" aria-label="Bookmark">🔖</button><span class="pill">${esc(x.s)}</span><div class="question">${esc(x.q)}</div><div class="small muted">উত্তর: ${esc(x.o[x.a]||"")}</div><br><button class="secondary" onclick="toggleBook(${x.id})">${books.includes(x.id)?"Bookmark সরান":"Bookmark করুন"}</button>${saved?` <button class="secondary" style="color:#b42318" onclick="deleteQuestion(${x.id})">Bank থেকে মুছুন</button>`:""}</div>`}
 function deleteQuestion(id){const q=imported.find(x=>String(x.id)===String(id));if(!q)return;if(!confirm("এই প্রশ্নটি Question Bank থেকে স্থায়ীভাবে মুছে ফেলবে?"))return;imported=imported.filter(x=>String(x.id)!==String(id));books=books.filter(x=>String(x)!==String(id));Q=BASE.concat(imported);save();renderBank();renderBook();if(exam)alert("চলমান পরীক্ষার প্রশ্নে পরিবর্তন হবে না; পরের পরীক্ষায় প্রশ্নটি থাকবে না।");}
@@ -354,6 +382,65 @@ function examNext(){if(examIndex<exam.length-1){examIndex++;renderExamQuestion()
 function submitExam(auto){if(!exam)return;if(examTimer){clearInterval(examTimer);examTimer=null;}const total=exam.length,answered=exam.filter(x=>x.answer!==null).length,correct=exam.filter(x=>x.answer===x.q.a).length,wrong=answered-correct,blank=total-answered,percent=Math.round(correct/total*100);const record={date:new Date().toISOString(),total,answered,correct,wrong,blank,percent,bySubject:{}};exam.forEach(x=>{const subject=x.q.s||"অন্যান্য";record.bySubject[subject]??={total:0,correct:0};record.bySubject[subject].total++;if(x.answer===x.q.a)record.bySubject[subject].correct++;});attempts.unshift(record);attempts=attempts.slice(0,100);save();$("examRun").classList.add("hidden");$("examSetup").classList.remove("hidden");$("examResult").classList.remove("hidden");$("examResult").innerHTML=`<h2>${auto?"⏰ সময় শেষ":"🎯 পরীক্ষার ফল"}</h2><div class="question">${correct}/${total} • ${percent}%</div><p>উত্তর দিয়েছ: ${answered} • ভুল: ${wrong} • ফাঁকা: ${blank}</p><button class="primary" onclick="showExamReview()">উত্তর ও ব্যাখ্যা দেখুন</button><button class="secondary" style="margin-top:8px" onclick="startExam()">আবার পরীক্ষা দিন</button>`;$("examReview").innerHTML="";exam._submitted=true;}
 function showExamReview(){if(!exam)return;$("examReview").innerHTML=exam.map((x,i)=>`<div class="card"><b>${i+1}. ${esc(x.q.q)}</b><p>তোমার উত্তর: ${x.answer===null?"দাওনি":esc(x.q.o[x.answer])}</p><p>সঠিক উত্তর: ${esc(x.q.o[x.q.a])}</p><p class="pill">${x.answer===x.q.a?"সঠিক":"ভুল / ফাঁকা"}</p></div>`).join("");}
 function renderStats(){const totalQ=Q.length,booked=books.length,n=attempts.length,avg=n?Math.round(attempts.reduce((a,x)=>a+x.percent,0)/n):0,best=n?Math.max(...attempts.map(x=>x.percent)):0,latest=attempts[0],subjects={};attempts.forEach(x=>Object.entries(x.bySubject||{}).forEach(([name,v])=>{subjects[name]??={total:0,correct:0};subjects[name].total+=v.total;subjects[name].correct+=v.correct;}));const subjectHtml=Object.entries(subjects).map(([name,v])=>`<div class="status">${esc(name)} — ${v.correct}/${v.total} (${Math.round(v.correct/v.total*100)}%)</div>`).join("");$("statsContent").innerHTML=`<div class="row"><div class="card"><b>${totalQ}</b><div class="muted">মোট প্রশ্ন</div></div><div class="card"><b>${booked}</b><div class="muted">Bookmark</div></div></div><div class="row"><div class="card"><b>${n}</b><div class="muted">পরীক্ষা</div></div><div class="card"><b>${avg}%</b><div class="muted">গড় স্কোর</div></div><div class="card"><b>${best}%</b><div class="muted">সেরা স্কোর</div></div></div>${latest?`<p>সর্বশেষ: ${new Date(latest.date).toLocaleString("bn-BD")} — ${latest.correct}/${latest.total} (${latest.percent}%)</p>`:"<p class='muted'>এখনো কোনো পরীক্ষা দেওয়া হয়নি।</p>"}<h3>বিষয়ভিত্তিক ফল</h3>${subjectHtml||"<p class='muted'>পরীক্ষা দিলে বিষয়ভিত্তিক ফল এখানে দেখা যাবে।</p>"}<h3>সাম্প্রতিক পরীক্ষা</h3>${attempts.slice(0,10).map(x=>`<div class="status">${new Date(x.date).toLocaleDateString("bn-BD")} • ${x.correct}/${x.total} • ${x.percent}%</div>`).join("")}`;}
+function backupQuestionKey(value){return String(value||"").toLowerCase().normalize("NFKC").replace(/[^\u0980-\u09ffa-z0-9]/gi,"");}
+function updateBackupSummary(){
+ const el=$("backupStatus");if(!el)return;
+ el.textContent=`এই PROMA-তে ${Q.length}টি প্রশ্ন, ${books.length}টি Bookmark এবং ${attempts.length}টি পরীক্ষার রেকর্ড আছে।`;
+}
+function exportBackup(){
+ try{
+  const payload={format:"PROMA_BACKUP",version:1,exportedAt:new Date().toISOString(),questions:Q.map(q=>({id:q.id,s:q.s||"অন্যান্য",q:q.q,o:Array.isArray(q.o)?q.o:[],a:q.a,page:q.page??null})),bookmarks:books.slice(),attempts:attempts.slice(0,100)};
+  const blob=new Blob([JSON.stringify(payload,null,2)],{type:"application/json;charset=utf-8"});
+  const url=URL.createObjectURL(blob),a=document.createElement("a");
+  const stamp=new Date().toISOString().slice(0,10);
+  a.href=url;a.download=`PROMA_Backup_${stamp}.json`;a.style.display="none";document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1500);
+  $("backupStatus").textContent=`Backup তৈরি হয়েছে: ${payload.questions.length}টি প্রশ্ন, ${payload.bookmarks.length}টি Bookmark ও ${payload.attempts.length}টি পরীক্ষার রেকর্ড। iPhone-এর Files app-এ ফাইলটি Save করো।`;
+ }catch(e){alert("Backup তৈরি করা যায়নি। আবার চেষ্টা করো।");}
+}
+async function importBackup(){
+ const input=$("backupFile"),file=input.files&&input.files[0];
+ if(!file){alert("আগে Files app থেকে PROMA JSON Backup ফাইল নির্বাচন করো।");return;}
+ if(file.size>20*1024*1024){alert("Backup ফাইলটি ২০ MB-এর বেশি। এই ফাইলটি Import করা যাচ্ছে না।");return;}
+ let data;
+ try{data=JSON.parse(await file.text());}catch(e){alert("এই ফাইলটি সঠিক JSON Backup নয় বা পড়া যাচ্ছে না।");return;}
+ if(!data||data.format!=="PROMA_BACKUP"||data.version!==1||!Array.isArray(data.questions)){alert("এটি PROMA Backup format নয়। PROMA থেকে Export করা JSON ফাইল নির্বাচন করো।");return;}
+ if(data.questions.length>50000){alert("Backup-এ প্রশ্নের সংখ্যা সীমার বেশি।");return;}
+ if(!confirm(`Backup-এ ${data.questions.length}টি প্রশ্ন আছে। Import করলে বর্তমান ডেটা মুছবে না; duplicate প্রশ্ন মিলিয়ে নতুন প্রশ্ন যোগ হবে। চালিয়ে যাব?`))return;
+ const existingByKey=new Map();Q.forEach(q=>{const k=backupQuestionKey(q.q);if(k&&!existingByKey.has(k))existingByKey.set(k,q);});
+ const idMap=new Map();let added=0,duplicates=0,invalid=0;
+ const usedIds=new Set(Q.map(q=>String(q.id)));
+ function newQuestionId(){let id=Date.now();while(usedIds.has(String(id)))id++;usedIds.add(String(id));return id;}
+ for(const raw of data.questions){
+  if(!raw||typeof raw.q!=="string"||!Array.isArray(raw.o)||!Number.isInteger(raw.a)||raw.a<0||raw.a>=raw.o.length||raw.o.length<2||raw.o.length>6){invalid++;continue;}
+  const q=raw.q.trim(),o=raw.o.map(x=>String(x??"").trim());
+  if(q.length<2||q.length>3000||o.some(x=>!x||x.length>1000)){invalid++;continue;}
+  const k=backupQuestionKey(q);if(!k){invalid++;continue;}
+  const prior=existingByKey.get(k);
+  if(prior){if(raw.id!==undefined)idMap.set(String(raw.id),prior.id);duplicates++;continue;}
+  let id=raw.id;
+  if(id===undefined||id===null||usedIds.has(String(id)))id=newQuestionId();else usedIds.add(String(id));
+  const item={id,s:String(raw.s||"Imported Backup"),q,o,a:raw.a,answerKnown:true};if(Number.isFinite(raw.page))item.page=raw.page;
+  imported.push(item);existingByKey.set(k,item);Q.push(item);if(raw.id!==undefined)idMap.set(String(raw.id),id);added++;
+ }
+ const incomingBooks=Array.isArray(data.bookmarks)?data.bookmarks:[];
+ let bookAdded=0;
+ for(const oldId of incomingBooks){
+  const mapped=idMap.has(String(oldId))?idMap.get(String(oldId)):oldId;
+  const exists=Q.some(q=>String(q.id)===String(mapped));
+  if(exists&&!books.some(x=>String(x)===String(mapped))){books.push(mapped);bookAdded++;}
+ }
+ const incomingAttempts=Array.isArray(data.attempts)?data.attempts:[];
+ const attemptKeys=new Set(attempts.map(x=>`${x.date}|${x.total}|${x.correct}|${x.percent}`));
+ let attemptAdded=0;
+ for(const a of incomingAttempts){
+  if(!a||typeof a.date!=="string"||!Number.isFinite(a.total)||!Number.isFinite(a.correct)||!Number.isFinite(a.percent)||a.total<0||a.correct<0||a.correct>a.total)continue;
+  const key=`${a.date}|${a.total}|${a.correct}|${a.percent}`;if(attemptKeys.has(key))continue;attemptKeys.add(key);attempts.push(a);attemptAdded++;
+ }
+ attempts=attempts.slice(0,100);Q=BASE.concat(imported);save();renderBank();renderBook();renderStats();updateBackupSummary();input.value="";
+ const message=`Import সম্পন্ন: ${added}টি নতুন প্রশ্ন, ${duplicates}টি duplicate বাদ, ${bookAdded}টি নতুন Bookmark, ${attemptAdded}টি পরীক্ষার রেকর্ড যোগ হয়েছে।`+(invalid?` ${invalid}টি অসম্পূর্ণ/অকার্যকর item বাদ গেছে।`:"");
+ $("backupStatus").textContent=message;alert(message);
+}
 function resetStats(){if(!confirm("সব পরীক্ষার ইতিহাস মুছে ফেলবেন?"))return;attempts=[];save();renderStats();}
 renderBank();setupLocalStorage();
 // Offline app shell: cache this page and manifest on first online visit.
